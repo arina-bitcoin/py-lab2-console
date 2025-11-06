@@ -6,3 +6,30 @@ requires-python = ">=3.12"
 dependencies = [
     "pytest>=8.4.2",
 ]
+
+[tool.black]
+line-length = 100
+target-version = ["py310"]
+
+[tool.isort]
+profile = "black"
+line_length = 100
+multi_line_output = 3
+force_grid_wrap = 0
+include_trailing_comma = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+select = [
+  "E", "F",          # pycodestyle/pyflakes
+  "I",                # isort import order
+  "W",                # warnings
+]
+ignore = [
+  "E203",             # whitespace before ':' (black-compatible)
+]
+fix = true
+
+[tool.ruff.isort]
+known-first-party = ["src", "tests"]
