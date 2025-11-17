@@ -3,9 +3,12 @@ import sys
 
 import typer
 
-from src.comands import app, log_command, setup_logging, shell_state
+from src.comands import ShellState, app, log_command, setup_logging
 from src.config import load_history, save_history
 from src.constants import COMMAND_REQUIREMENTS, KNOWN_COMMANDS
+
+# Глобальный объект состояния
+shell_state = ShellState()
 
 
 class CommandError(Exception):
@@ -17,13 +20,26 @@ class CommandError(Exception):
 
 
 class MiniShellRunner:
-    def __init__(self):
+    def __init__(self, history, logger):
         self.running = True
-        setup_logging()
+        self.logger = logger
         # Загружаем историю из .minishell_history
-        history = load_history()
         if history:
             shell_state.history.extend(history)
+
+    def validate_args(self, cmd, args, user_input):
+        if cmd in COMMAND_REQUIREMENTS:
+            required_count, required_args = COMMAND_REQUIREMENTS[cmd]
+            provided_count = len(args)
+
+            if provided_count < required_count:
+                missing = required_args.split()[provided_count:]
+                error_msg = f"Отсутствует обязательный аргумент для команды '{cmd}'."
+                f"Необходимо: {' '.join(missing)}"
+                print(f"Ошибка: {error_msg}")
+                print(f"Используйте: {cmd} --help для справки")
+                log_command(user_input, False, error_msg)
+                raise CommandError(error_msg)
 
     def execute_command(self, user_input: str):
         """
@@ -86,19 +102,7 @@ class MiniShellRunner:
                 # Если команда известна, проверяем тип ошибки по коду
                 if e.code == 2:
                     # Ошибка параметров (Missing/Bad parameter)
-                    if cmd in COMMAND_REQUIREMENTS:
-                        required_count, required_args = COMMAND_REQUIREMENTS[cmd]
-                        provided_count = len(args)
-
-                        if provided_count < required_count:
-                            missing = required_args.split()[provided_count:]
-                            error_msg = f"Отсутствует обязательный аргумент для команды '{cmd}'."
-                            f"Необходимо: {' '.join(missing)}"
-                            print(f"Ошибка: {error_msg}")
-                            print(f"Используйте: {cmd} --help для справки")
-                            log_command(user_input, False, error_msg)
-                            raise CommandError(error_msg)
-
+                    self.validate_args(cmd, args, user_input)
                     error_msg = f"Неверный аргумент для команды '{cmd}'"
                     print(f"Ошибка: {error_msg}")
                     print(f"Используйте: {cmd} --help для справки")
@@ -231,7 +235,7 @@ def main():
         if len(sys.argv) > 1:
             # Объединяем все аргументы в одну строку
             command = " ".join(sys.argv[1:])
-            runner = MiniShellRunner()
+            runner = MiniShellRunner(load_history(), setup_logging())
             try:
                 runner.execute_command(command)
             except CommandError:
@@ -240,7 +244,7 @@ def main():
             # История сохраняется внутри execute_command
         else:
             # Интерактивный режим
-            runner = MiniShellRunner()
+            runner = MiniShellRunner(load_history(), setup_logging())
             runner.run_interactive()
     finally:
         # Финальное сохранение истории перед выходом

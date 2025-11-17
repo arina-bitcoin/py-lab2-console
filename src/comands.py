@@ -1,10 +1,28 @@
+"""
+UI слой для команд (Typer обертки).
+Бизнес-логика находится в src/commands_logic.py
+"""
+
 import logging
 import os
-import shutil
 import sys
-from datetime import datetime
 
 import typer
+
+from src.commands_logic import (
+    cmd_cat,
+    cmd_cd,
+    cmd_cp,
+    cmd_grep,
+    cmd_history,
+    cmd_ls,
+    cmd_mv,
+    cmd_rm,
+    cmd_undo,
+    cmd_unzip,
+    cmd_zip,
+)
+from src.config import SHELL_CONFIG, get_project_root
 
 # Создаем экземпляр Typer
 app = typer.Typer()
@@ -18,7 +36,7 @@ class ShellState:
         self.last_command = None
 
 
-# Глобальный объект состояния
+# Глобальный экземпляр состояния (будет переопределен в main.py)
 shell_state = ShellState()
 
 # Настройка логирования
@@ -35,7 +53,6 @@ def setup_logging():
     # Удаляем существующие обработчики, если есть
     logger.handlers.clear()
     # Получаем путь к файлу лога в корне проекта
-    from src.config import SHELL_CONFIG, get_project_root
 
     project_root = get_project_root()
     log_file = project_root / SHELL_CONFIG["log_file"]
@@ -71,20 +88,6 @@ def log_command(command: str, success: bool = True, error_msg: str = ""):
         logger.error(f"{context} {command} - ERROR: {error_msg}")
 
 
-def resolve_path(path: str) -> str:
-    """
-    Преобразует путь, расширяет ~, обрабатывает относительные пути.
-    Если путь пустой — возвращает текущую директорию.
-    Возвращает абсолютный нормализованный путь для работы с файловой системой.
-    """
-    if not path or path.strip() == "":
-        return os.getcwd()
-    # Расширяем домашнюю директорию
-    path = os.path.expanduser(path)
-    # Возвращаем абсолютный нормализованный путь
-    return os.path.normpath(os.path.abspath(path))
-
-
 @app.command()
 def ls(
     path: str = typer.Argument(".", help="Путь к каталогу"),
@@ -92,83 +95,90 @@ def ls(
 ):
     """Отображение списка файлов и каталогов"""
     try:
-        # Если путь не передан явно (только опции), используем текущую директорию
-        # Но проверяем, не является ли это попыткой запустить ls без аргументов
-        if not path:
-            path = "."
-        resolved_path = resolve_path(path)
-        if not os.path.exists(resolved_path):
-            raise FileNotFoundError(f"Каталог {resolved_path} не существует")
-
-        # Проверяем, что путь является директорией, а не файлом
-        if not os.path.isdir(resolved_path):
-            raise NotADirectoryError(f"{resolved_path} не является каталогом")
-
-        items = os.listdir(resolved_path)
+        result = cmd_ls(path, long)
         if long:
             print(f"{'Name':<30} {'Size':<10} {'Modified':<20} {'Mode':<10}")
             print("-" * 70)
-            for item in items:
-                full_path = os.path.join(resolved_path, item)
-                stat = os.stat(full_path)
-                modified = datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M:%S")
-                print(f"{item:<30} {stat.st_size:<10} {modified:<20} {stat.st_mode:<10}")
+            for item in result:
+                print(f"{item.name:<30} {item.size:<10} {item.modified:<20} {item.mode:<10}")
         else:
-            for item in items:
+            for item in result:
                 print(item)
-
         log_command(f"ls {'-l ' if long else ''}{path}")
-
-    except Exception as e:
+    except (FileNotFoundError, NotADirectoryError) as e:
         error_msg = str(e)
         print(f"Ошибка: {error_msg}")
         log_command(f"ls {'-l ' if long else ''}{path}", False, error_msg)
-        raise  # Пробрасываем исключение для тестов
+        raise
+    except PermissionError as e:
+        error_msg = f"Нет доступа к каталогу: {str(e)}"
+        print(f"Ошибка: {error_msg}")
+        log_command(f"ls {'-l ' if long else ''}{path}", False, error_msg)
+        raise
+    except OSError as e:
+        error_msg = f"Системная ошибка при чтении каталога: {str(e)}"
+        print(f"Ошибка: {error_msg}")
+        log_command(f"ls {'-l ' if long else ''}{path}", False, error_msg)
+        raise
 
 
 @app.command()
 def cd(path: str = typer.Argument(..., help="Путь к каталогу")):
     """Переход в указанный каталог"""
     try:
-        resolved_path = resolve_path(path)
-        if not os.path.exists(resolved_path):
-            raise FileNotFoundError(f"Каталог {resolved_path} не существует")
-        if not os.path.isdir(resolved_path):
-            raise NotADirectoryError(f"{resolved_path} не является каталогом")
-
-        os.chdir(resolved_path)
-        shell_state.current_dir = os.getcwd()
+        new_path = cmd_cd(path)
+        shell_state.current_dir = new_path
         print(f"Текущий каталог: {shell_state.current_dir}")
         log_command(f"cd {path}")
-
-    except Exception as e:
+    except (FileNotFoundError, NotADirectoryError) as e:
         error_msg = str(e)
         print(f"Ошибка: {error_msg}")
         log_command(f"cd {path}", False, error_msg)
-        raise  # Пробрасываем исключение для тестов
+        raise
+    except PermissionError as e:
+        error_msg = f"Нет доступа к каталогу: {str(e)}"
+        print(f"Ошибка: {error_msg}")
+        log_command(f"cd {path}", False, error_msg)
+        raise
+    except OSError as e:
+        error_msg = f"Системная ошибка при переходе в каталог: {str(e)}"
+        print(f"Ошибка: {error_msg}")
+        log_command(f"cd {path}", False, error_msg)
+        raise
 
 
 @app.command()
 def cat(file: str = typer.Argument(..., help="Имя файла")):
     """Вывод содержимого файла"""
     try:
-        resolved_file = resolve_path(file)
-        if not os.path.exists(resolved_file):
-            raise FileNotFoundError(f"Файл {resolved_file} не существует")
-        if os.path.isdir(resolved_file):
-            raise IsADirectoryError(f"{resolved_file} является каталогом")
-
-        with open(resolved_file, "r", encoding="utf-8") as f:
-            content = f.read()
-            print(content)
-
+        content = cmd_cat(file)
+        print(content)
         log_command(f"cat {file}")
-
-    except Exception as e:
+    except FileNotFoundError as e:
         error_msg = str(e)
         print(f"Ошибка: {error_msg}")
         log_command(f"cat {file}", False, error_msg)
-        raise  # Пробрасываем исключение для тестов
+        raise
+    except IsADirectoryError as e:
+        error_msg = str(e)
+        print(f"Ошибка: {error_msg}")
+        log_command(f"cat {file}", False, error_msg)
+        raise
+    except PermissionError as e:
+        error_msg = f"Нет доступа к файлу: {str(e)}"
+        print(f"Ошибка: {error_msg}")
+        log_command(f"cat {file}", False, error_msg)
+        raise
+    except UnicodeDecodeError as e:
+        error_msg = f"Ошибка декодирования файла (неверная кодировка): {str(e)}"
+        print(f"Ошибка: {error_msg}")
+        log_command(f"cat {file}", False, error_msg)
+        raise
+    except OSError as e:
+        error_msg = f"Системная ошибка при чтении файла: {str(e)}"
+        print(f"Ошибка: {error_msg}")
+        log_command(f"cat {file}", False, error_msg)
+        raise
 
 
 @app.command()
@@ -179,33 +189,29 @@ def cp(
 ):
     """Копирование файлов/каталогов"""
     try:
-        resolved_source = resolve_path(source)
-        resolved_dest = resolve_path(destination)
-        if not os.path.exists(resolved_source):
-            raise FileNotFoundError(f"Источник {resolved_source} не существует")
-
-        if os.path.isdir(resolved_source) and not recursive:
-            raise ValueError(
-                f"{resolved_source} является каталогом. "
-                f"Используйте -r для рекурсивного копирования"
-            )
-        # Если источник - файл, а назначение - директория, добавляем имя файла к пути
-        if os.path.isfile(resolved_source) and os.path.isdir(resolved_dest):
-            resolved_dest = os.path.join(resolved_dest, os.path.basename(resolved_source))
-
-        if os.path.isdir(resolved_source):
-            shutil.copytree(resolved_source, resolved_dest)
-        else:
-            shutil.copy2(resolved_source, resolved_dest)
-
-        print(f"Скопировано: {source} -> {destination}")
+        src, dst = cmd_cp(source, destination, recursive)
+        print(f"Скопировано: {src} -> {dst}")
         log_command(f"cp {'-r ' if recursive else ''}{source} {destination}")
-
-    except Exception as e:
+    except FileNotFoundError as e:
         error_msg = str(e)
         print(f"Ошибка: {error_msg}")
         log_command(f"cp {'-r ' if recursive else ''}{source} {destination}", False, error_msg)
-        raise  # Пробрасываем исключение для тестов
+        raise
+    except ValueError as e:
+        error_msg = str(e)
+        print(f"Ошибка: {error_msg}")
+        log_command(f"cp {'-r ' if recursive else ''}{source} {destination}", False, error_msg)
+        raise
+    except PermissionError as e:
+        error_msg = f"Нет доступа для копирования: {str(e)}"
+        print(f"Ошибка: {error_msg}")
+        log_command(f"cp {'-r ' if recursive else ''}{source} {destination}", False, error_msg)
+        raise
+    except Exception as e:
+        error_msg = f"Ошибка при копировании: {str(e)}"
+        print(f"Ошибка: {error_msg}")
+        log_command(f"cp {'-r ' if recursive else ''}{source} {destination}", False, error_msg)
+        raise
 
 
 @app.command()
@@ -215,21 +221,24 @@ def mv(
 ):
     """Перемещение/переименование файлов/каталогов"""
     try:
-        resolved_source = resolve_path(source)
-        resolved_dest = resolve_path(destination)
-
-        if not os.path.exists(resolved_source):
-            raise FileNotFoundError(f"Источник {resolved_source} не существует")
-
-        shutil.move(resolved_source, resolved_dest)
-        print(f"Перемещено: {source} -> {destination}")
+        src, dst = cmd_mv(source, destination)
+        print(f"Перемещено: {src} -> {dst}")
         log_command(f"mv {source} {destination}")
-
-    except Exception as e:
+    except FileNotFoundError as e:
         error_msg = str(e)
         print(f"Ошибка: {error_msg}")
         log_command(f"mv {source} {destination}", False, error_msg)
-        raise  # Пробрасываем исключение для тестов
+        raise
+    except PermissionError as e:
+        error_msg = f"Нет доступа для перемещения: {str(e)}"
+        print(f"Ошибка: {error_msg}")
+        log_command(f"mv {source} {destination}", False, error_msg)
+        raise
+    except Exception as e:
+        error_msg = f"Ошибка при перемещении: {str(e)}"
+        print(f"Ошибка: {error_msg}")
+        log_command(f"mv {source} {destination}", False, error_msg)
+        raise
 
 
 @app.command()
@@ -242,48 +251,33 @@ def rm(
 ):
     """Удаление файлов/каталогов"""
     try:
-        resolved_target = resolve_path(target)
 
-        # Защита от удаления системных каталогов
-        protected_paths = ["/", os.path.expanduser("~")]
-        if (
-            resolved_target in protected_paths
-            or os.path.dirname(resolved_target) in protected_paths
-        ):
-            raise PermissionError("Запрещено удалять системные каталоги")
+        def confirm_callback(path: str, is_directory: bool) -> bool:
+            if is_directory:
+                confirmation = input(f"Удалить каталог {path} и всё его содержимое? (y/n): ")
+            else:
+                confirmation = input(f"Удалить файл {path}? (y/n): ")
+            if confirmation.lower() != "y":
+                print("Отменено")
+                return False
+            return True
 
-        if not os.path.exists(resolved_target):
-            raise FileNotFoundError(f"Цель {resolved_target} не существует")
-
-        if os.path.isdir(resolved_target):
-            if not recursive:
-                raise ValueError(
-                    f"{resolved_target} является каталогом."
-                    f" Используйте -r для рекурсивного удаления"
-                )
-
-            if not force:
-                confirmation = input(
-                    f"Удалить каталог {resolved_target} и всё его содержимое? (y/n): "
-                )
-                if confirmation.lower() != "y":
-                    print("Отменено")
-                    return
-
-            shutil.rmtree(resolved_target)
-        else:
-            if not force:
-                confirmation = input(f"Удалить файл {resolved_target}? (y/n): ")
-                if confirmation.lower() != "y":
-                    print("Отменено")
-                    return
-
-            os.remove(resolved_target)
-
-        print(f"Удалено: {target}")
+        deleted = cmd_rm(target, recursive, force, None if force else confirm_callback)
+        print(f"Удалено: {deleted}")
         log_command(f"rm {'-r ' if recursive else ''}{'-f ' if force else ''}{target}")
-
-    except Exception as e:
+    except ValueError as e:
+        error_msg = str(e)
+        if "отменена" in error_msg.lower() or "отменено" in error_msg.lower():
+            # Пользователь отменил операцию - не логируем как ошибку
+            return
+        print(f"Ошибка: {error_msg}")
+        log_command(
+            f"rm {'-r ' if recursive else ''}{'-f ' if force else ''}{target}",
+            False,
+            error_msg,
+        )
+        raise
+    except FileNotFoundError as e:
         error_msg = str(e)
         print(f"Ошибка: {error_msg}")
         log_command(
@@ -291,41 +285,62 @@ def rm(
             False,
             error_msg,
         )
-        raise  # Пробрасываем исключение для тестов
+        raise
+    except PermissionError as e:
+        error_msg = f"Нет доступа для удаления: {str(e)}"
+        print(f"Ошибка: {error_msg}")
+        log_command(
+            f"rm {'-r ' if recursive else ''}{'-f ' if force else ''}{target}",
+            False,
+            error_msg,
+        )
+        raise
+    except OSError as e:
+        error_msg = f"Системная ошибка при удалении: {str(e)}"
+        print(f"Ошибка: {error_msg}")
+        log_command(
+            f"rm {'-r ' if recursive else ''}{'-f ' if force else ''}{target}",
+            False,
+            error_msg,
+        )
+        raise
 
 
 @app.command()
 def history(n: int = typer.Option(10, "-n", help="Количество команд для показа")):
     """История команд"""
     try:
-        start_idx = max(0, len(shell_state.history) - n)
-        for i, cmd in enumerate(shell_state.history[start_idx:], start=start_idx + 1):
-            print(f"{i}: {cmd}")
-
+        result = cmd_history(shell_state.history, n)
+        for num, cmd in result:
+            print(f"{num}: {cmd}")
         log_command(f"history -n {n}")
-
-    except Exception as e:
-        error_msg = str(e)
+    except ValueError as e:
+        error_msg = f"Неверное значение параметра: {str(e)}"
         print(f"Ошибка: {error_msg}")
         log_command(f"history -n {n}", False, error_msg)
+        raise
+    except (IndexError, AttributeError) as e:
+        error_msg = f"Ошибка доступа к истории: {str(e)}"
+        print(f"Ошибка: {error_msg}")
+        log_command(f"history -n {n}", False, error_msg)
+        raise
 
 
 @app.command()
 def undo():
     """Отмена последней команды"""
     try:
-        if not shell_state.last_command:
+        last_cmd = cmd_undo(shell_state.last_command)
+        if not last_cmd:
             print("Нет команд для отмены")
             return
-
-        # Здесь можно реализовать логику отмены
-        print(f"Отмена команды: {shell_state.last_command}")
+        print(f"Отмена команды: {last_cmd}")
         log_command("undo")
-
-    except Exception as e:
-        error_msg = str(e)
+    except (AttributeError, OSError) as e:
+        error_msg = f"Ошибка при отмене команды: {str(e)}"
         print(f"Ошибка: {error_msg}")
         log_command("undo", False, error_msg)
+        raise
 
 
 @app.command()
@@ -339,36 +354,13 @@ def grep(
     try:
         import re
 
-        resolved_path = resolve_path(path)
-        flags = re.IGNORECASE if ignore_case else 0
-        pattern_re = re.compile(pattern, flags)
-
-        def search_in_file(file_path):
-            try:
-                with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
-                    for line_num, line in enumerate(f, 1):
-                        if pattern_re.search(line):
-                            print(f"{file_path}:{line_num}: {line.strip()}")
-            except Exception:
-                pass  # Игнорируем ошибки чтения файлов
-
-        if os.path.isfile(resolved_path):
-            search_in_file(resolved_path)
-        elif os.path.isdir(resolved_path):
-            for root, dirs, files in os.walk(resolved_path):
-                for file in files:
-                    file_path = os.path.join(root, file)
-                    search_in_file(file_path)
-                if not recursive:
-                    break
-        else:
-            raise FileNotFoundError(f"Путь {resolved_path} не существует")
-
+        results = cmd_grep(pattern, path, recursive, ignore_case)
+        for match in results:
+            print(f"{match.file_path}:{match.line_number}: {match.line}")
         log_command(
             f"grep {'-r ' if recursive else ''}{'-i ' if ignore_case else ''}{pattern} {path}"
         )
-
-    except Exception as e:
+    except FileNotFoundError as e:
         error_msg = str(e)
         print(f"Ошибка: {error_msg}")
         log_command(
@@ -376,7 +368,34 @@ def grep(
             False,
             error_msg,
         )
-        raise  # Пробрасываем исключение для тестов
+        raise
+    except re.error as e:
+        error_msg = f"Неверный регулярный выражение: {str(e)}"
+        print(f"Ошибка: {error_msg}")
+        log_command(
+            f"grep {'-r ' if recursive else ''}{'-i ' if ignore_case else ''}{pattern} {path}",
+            False,
+            error_msg,
+        )
+        raise
+    except PermissionError as e:
+        error_msg = f"Нет доступа для поиска: {str(e)}"
+        print(f"Ошибка: {error_msg}")
+        log_command(
+            f"grep {'-r ' if recursive else ''}{'-i ' if ignore_case else ''}{pattern} {path}",
+            False,
+            error_msg,
+        )
+        raise
+    except OSError as e:
+        error_msg = f"Системная ошибка при поиске: {str(e)}"
+        print(f"Ошибка: {error_msg}")
+        log_command(
+            f"grep {'-r ' if recursive else ''}{'-i ' if ignore_case else ''}{pattern} {path}",
+            False,
+            error_msg,
+        )
+        raise
 
 
 @app.command()
@@ -388,30 +407,34 @@ def zip(
     try:
         import zipfile
 
-        resolved_source = resolve_path(source)
-        resolved_archive = resolve_path(archive)
-
-        if not os.path.exists(resolved_source):
-            raise FileNotFoundError(f"Источник {resolved_source} не существует")
-
-        with zipfile.ZipFile(resolved_archive, "w", zipfile.ZIP_DEFLATED) as zipf:
-            if os.path.isfile(resolved_source):
-                zipf.write(resolved_source, os.path.basename(resolved_source))
-            else:
-                for root, dirs, files in os.walk(resolved_source):
-                    for file in files:
-                        file_path = os.path.join(root, file)
-                        arcname = os.path.relpath(file_path, resolved_source)
-                        zipf.write(file_path, arcname)
-
-        print(f"Создан архив: {archive}")
+        archive_path = cmd_zip(source, archive)
+        print(f"Создан архив: {archive_path}")
         log_command(f"zip {source} {archive}")
-
-    except Exception as e:
+    except FileNotFoundError as e:
         error_msg = str(e)
         print(f"Ошибка: {error_msg}")
         log_command(f"zip {source} {archive}", False, error_msg)
-        raise  # Пробрасываем исключение для тестов
+        raise
+    except PermissionError as e:
+        error_msg = f"Нет доступа для создания архива: {str(e)}"
+        print(f"Ошибка: {error_msg}")
+        log_command(f"zip {source} {archive}", False, error_msg)
+        raise
+    except zipfile.BadZipFile as e:
+        error_msg = f"Ошибка формата архива: {str(e)}"
+        print(f"Ошибка: {error_msg}")
+        log_command(f"zip {source} {archive}", False, error_msg)
+        raise
+    except zipfile.LargeZipFile as e:
+        error_msg = f"Архив слишком большой: {str(e)}"
+        print(f"Ошибка: {error_msg}")
+        log_command(f"zip {source} {archive}", False, error_msg)
+        raise
+    except OSError as e:
+        error_msg = f"Системная ошибка при создании архива: {str(e)}"
+        print(f"Ошибка: {error_msg}")
+        log_command(f"zip {source} {archive}", False, error_msg)
+        raise
 
 
 @app.command()
@@ -423,23 +446,29 @@ def unzip(
     try:
         import zipfile
 
-        resolved_archive = resolve_path(archive)
-        resolved_dest = resolve_path(destination)
-
-        if not os.path.exists(resolved_archive):
-            raise FileNotFoundError(f"Архив {resolved_archive} не существует")
-
-        with zipfile.ZipFile(resolved_archive, "r") as zipf:
-            zipf.extractall(resolved_dest)
-
-        print(f"Распакован архив: {archive} -> {destination}")
+        arch, dest = cmd_unzip(archive, destination)
+        print(f"Распакован архив: {arch} -> {dest}")
         log_command(f"unzip {archive} {destination}")
-
-    except Exception as e:
+    except FileNotFoundError as e:
         error_msg = str(e)
         print(f"Ошибка: {error_msg}")
         log_command(f"unzip {archive} {destination}", False, error_msg)
-        raise  # Пробрасываем исключение для тестов
+        raise
+    except PermissionError as e:
+        error_msg = f"Нет доступа для распаковки архива: {str(e)}"
+        print(f"Ошибка: {error_msg}")
+        log_command(f"unzip {archive} {destination}", False, error_msg)
+        raise
+    except zipfile.BadZipFile as e:
+        error_msg = f"Поврежденный или неверный формат архива: {str(e)}"
+        print(f"Ошибка: {error_msg}")
+        log_command(f"unzip {archive} {destination}", False, error_msg)
+        raise
+    except OSError as e:
+        error_msg = f"Системная ошибка при распаковке архива: {str(e)}"
+        print(f"Ошибка: {error_msg}")
+        log_command(f"unzip {archive} {destination}", False, error_msg)
+        raise
 
 
 @app.command()

@@ -17,6 +17,11 @@ if __name__ == "__main__":
             str(test_dir / "test_command_functions.py"),
             str(test_dir / "test_state_and_runner.py"),
             str(test_dir / "test_error_handling.py"),  # Тесты обработки ошибок
+            str(test_dir / "test_config.py"),  # Тесты config.py
+            str(test_dir / "test_main_integration.py"),  # Интеграционные тесты main.py
+            str(test_dir / "test_commands_ui.py"),  # Тесты UI-слоя
+            str(test_dir / "test_commands_logic_edge.py"),  # Граничные случаи бизнес-логики
+            str(test_dir / "test_constants.py"),  # Тесты constants.py
             "-v",
             "--tb=short",
             "--color=yes",

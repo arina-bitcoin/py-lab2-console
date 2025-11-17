@@ -6,7 +6,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from src.comands import log_command, resolve_path, setup_logging
+from src.comands import log_command, setup_logging
+from src.commands_logic import resolve_path
 
 
 class TestResolvePath:
